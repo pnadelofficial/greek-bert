@@ -264,6 +264,14 @@ RUN_NAME=model6-greberta-continuation \
   CONFIG_PATH=configs/train.yaml sbatch slurm/pretrain.sh
 
 # 4. Usual downstream pipeline on the continuation run:
-RUN_NAME=model6-greberta-continuation sbatch slurm/posttrain.sh
+# PRETRAINED_MODEL must be repeated here -- convert_to_hf.py re-resolves the
+# architecture from it independently at posttrain time (same as model 2's
+# aristoBERTo continuation needs PRETRAINED_MODEL=../models/external-aristoberto-real
+# again at this step). Omitting it falls back to train.yaml's BERT/GreekBERT
+# default and convert_to_hf.py fails trying to load RoBERTa weights into a
+# BertForMaskedLM shape.
+RUN_NAME=model6-greberta-continuation \
+  PRETRAINED_MODEL=bowphs/GreBerta \
+  CONFIG_PATH=configs/train.yaml sbatch slurm/posttrain.sh
 ```
 ```

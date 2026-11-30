@@ -1,10 +1,20 @@
-# 5-model comparison (compiled 2026-10-20 from logs_from_cluster/)
+# 6-model comparison (compiled 2026-10-20, model 6 added 2026-10-29, from logs_from_cluster/)
 
-Source: `logs_from_cluster/{greekbert-continuation,real-aristoberto-continuation,fresh-bert-control,fresh-modernbert,fresh-greekbert-continuation}/{metrics.json,eval_results.json}`.
+Source: `logs_from_cluster/{greekbert-continuation,real-aristoberto-continuation,fresh-bert-control,fresh-modernbert,fresh-greekbert-continuation,greberta-continuation}/{metrics.json,eval_results.json}`.
 (Despite its directory name, `fresh-greekbert-continuation` is model 5 --
 `RUN_NAME=modernbert-stage3-final`, confirmed via its `manifest.json`: three-
 stage ModernBERT continuation, `pretrained_model` pointing at
 `modernbert-stage2-ancient/hf_format`.)
+
+**Model 6 (`bowphs/GreBerta` continuation, `RUN_NAME=model6-greberta-continuation`)**
+was added after the original 5-model comparison was compiled -- a published
+RoBERTa-base Ancient Greek MLM (12-layer, 52k BPE vocab, trained by its
+authors on PROIEL/Perseus/other UD-adjacent corpora) that reported better
+numbers than our GreekBERT continuation on its own (Perseus-only) eval. Not
+part of the original architecture x tokenizer grid; continued on this
+project's own corpus with the same recipe as models 1/2 (`configs/train.yaml`,
+`PRETRAINED_MODEL=bowphs/GreBerta`) to make it directly comparable. See
+`docs/EXPERIMENTS-2X2.md`'s "Model 6" section for the full pipeline.
 
 ## CORRECTION (2026-10-20): the spaCy eval corpus was PROIEL-only until now
 
@@ -45,6 +55,32 @@ since been rerun. The tables below are final.
 | 3 — fresh BERT (control) | `arm2-bert-fresh` | BERT-base | random | 39 | 5.5875 | 267.07 |
 | 4 — fresh ModernBERT | `arm4-modernbert-scratch` | ModernBERT | random | 39 | 1.8140 | 6.135 |
 | 5 — ModernBERT, aristoBERTo-shaped history | `modernbert-stage3-final` | ModernBERT | modern Greek → First1KGreek → new data | 38 | 1.9469 | 7.007 |
+| 6 — bowphs/GreBerta continuation | `model6-greberta-continuation` | RoBERTa-base | GreBerta continued | 40 | 0.5385 | 1.713 |
+| *bowphs/GreBerta, zero-shot (no continuation)* | *`baseline-eval-greberta`* | *RoBERTa-base* | *published checkpoint, untouched* | *n/a* | *5.5399* | *254.66* |
+
+The zero-shot row is the published GreBerta checkpoint scored directly
+against our held-out split (`slurm/eval_greberta_baseline.sh`), BEFORE any
+continuation -- masked-token accuracy 0.2063, barely above model 3's
+random-init control. Despite GreBerta already being an Ancient-Greek model,
+it is badly domain-shifted against this project's own corpus (Harvard
+institutional-books, a different register/genre mix than whatever
+PROIEL/Perseus-style corpus its authors trained it on). Unlike the model
+1-6 comparison above, this before/after pair for the SAME model IS a valid
+apples-to-apples comparison (identical tokenizer): continuation took it from
+PPL 254.66 to 1.71 and masked-token accuracy from 0.21 to 0.87 -- continued
+pretraining on this corpus essentially erases the domain gap.
+
+**Model 6's val_loss/PPL is NOT directly comparable to models 1-5 above** --
+GreBerta uses its own 52k BPE vocab, completely different from the 35k
+WordPiece vocab models 1-3 share and model 4/5's 50k Greek BPE. MLM
+cross-entropy loss scales with vocabulary granularity (a BPE vocab tends to
+produce longer, more predictable subword chunks than WordPiece on the same
+text, which alone lowers per-token loss), so 0.5385 looking far below model
+1's 1.5818 does not by itself mean GreBerta continuation is a stronger
+encoder -- it may just be an easier per-token prediction task under its own
+tokenization. The real, comparable signal is the downstream suite below
+(spaCy/WSD scores are computed against the same gold UD/WSD annotations
+regardless of each model's internal tokenizer).
 
 Model 3's much higher loss/PPL is expected, not a bug -- it's the random-init
 control at the same token budget as models 1/2/4, and the gap is exactly the
@@ -56,11 +92,22 @@ the others, which is a capacity/budget story, not instability.)
 
 Model 5's pretrain loss/PPL (this is stage 3 only -- its own final
 continuation step) is somewhat higher than model 4's single-stage fresh
-ModernBERT (7.01 vs 6.14 PPL) and model 2's (4.99). Worth keeping in mind
-when interpreting its downstream numbers below: more pretraining *history*
-(three stages) didn't translate into a lower final MLM loss than model 4's
-simpler one-stage run on this metric alone -- the real comparison is in the
+ModernBERT (7.01 vs 6.14 PPL) -- a valid comparison, since models 4 and 5
+share the same tokenizer (Greek 50k BPE). Worth keeping in mind when
+interpreting its downstream numbers below: more pretraining *history* (three
+stages) didn't translate into a lower final MLM loss than model 4's simpler
+one-stage run on this metric alone -- the real comparison is in the
 downstream suite, which is what model 5 was built to answer.
+
+**CORRECTION:** the "...and model 2's (4.99)" comparison in an earlier version
+of this paragraph should not have been made. Models 1-3 (35k WordPiece) and
+models 4-5 (50k Greek BPE) use different tokenizers, exactly the same category
+of issue flagged below for model 6 (GreBerta, 52k BPE) -- MLM cross-entropy
+loss is not on the same scale across different vocabs, so 7.01 vs 4.99 is not
+a valid "ModernBERT is worse" comparison, only 7.01 vs 6.14 (model 4, same
+tokenizer) is. The *downstream* numbers (spaCy/WSD) remain the one place all
+6 models are genuinely comparable, regardless of tokenizer -- that is the only
+place a cross-tokenizer ranking claim in this document should ever be made.
 
 ## spaCy downstream (PROIEL+Perseus combined eval -- corrected 2026-10-20, NO lexicon)
 
@@ -70,7 +117,8 @@ downstream suite, which is what model 5 was built to answer.
 | 2 — real aristoBERTo continuation | 94.51 | 97.34 | 94.70 | 84.84 | 84.66 | 80.43 | 87.25 |
 | 3 — fresh BERT (control) | 79.70 | 87.94 | 80.79 | 76.36 | 57.13 | 49.67 | 53.60 |
 | 4 — fresh ModernBERT | 90.90 | 94.90 | 91.98 | 85.09 | 76.23 | 70.63 | 78.85 |
-| 5 — ModernBERT, aristoBERTo-shaped history | 92.14 | 95.69 | 93.05 | **85.59** | 80.44 | 75.46 | 82.27 |
+| 5 — ModernBERT, aristoBERTo-shaped history | 92.14 | 95.69 | 93.05 | 85.59 | 80.44 | 75.46 | 82.27 |
+| 6 — bowphs/GreBerta continuation | 92.78 | 96.36 | 93.09 | **85.63** | 82.40 | 77.62 | 85.16 |
 | *odyCy (`chcaa/grc_odycy_joint_trf`, external, real eval)* | *92.77* | *95.57* | *93.16* | *87.76* | *79.31* | *72.98* | *84.48* |
 | *LatinCy (`latincy/grc_dep_web_trf`, external, real eval)* | n/a¹ | *92.78* | *81.20* | *94.76*² | *75.92* | *63.84* | *68.62*³ |
 
@@ -145,6 +193,23 @@ downstream performance even though it doesn't win on the pretraining
 objective itself. Still behind models 1/2 (the BERT continuations) on
 UAS/LAS/SENT_F, though closer than model 4 was.
 
+Model 6 beats every model except 1 and 2 on every metric (e.g. SENT_F 85.16
+vs model 5's 82.27 and model 4's 78.85, UAS 82.40 vs model 5's 80.44), and
+has the single best raw (no-lexicon) LEMMA of all six models (85.63, edging
+out model 5's 85.59). But it does NOT beat models 1/2 on TAG/POS/MORPH/UAS/
+LAS/SENT_F -- e.g. LAS 77.62 vs model 1's 80.96 and model 2's 80.43. That's
+a notable result in its own right: GreBerta already started from an
+Ancient-Greek-native pretraining (unlike GreekBERT/aristoBERTo, both
+modern-Greek-based), yet continuing it on this project's own corpus still
+doesn't close the gap to model 1. Consistent with the existing "bottom line"
+below -- this project's own corpus plus a strong warm start matters more
+than which prior Ancient-Greek exposure that warm start came from. Against
+the external baselines, model 6 beats odyCy on POS/UAS/LAS/SENT_F (e.g. LAS
+77.62 vs 72.98), is roughly even on TAG/MORPH, and trails on LEMMA (85.63 vs
+87.76 -- odyCy's includes their lexicon, model 6's above does not); it beats
+LatinCy outright on every genuinely comparable metric, same as every other
+model in this table.
+
 ## Lemmatizer lexicon ablation (models 1, 2, and 5) -- SUPERSEDED, built on the PROIEL-only corpus
 
 **Everything in this section was measured on the old, incomplete PROIEL-only
@@ -216,6 +281,12 @@ real and large when starting from random init (model 4 vs. model 3).
 | 3 — fresh BERT (control) | 0.7963 | 0.8298 | 0.8148 | 0.8684 | ✅ `external-aristoberto-real` |
 | 4 — fresh ModernBERT | 0.7870 | 0.8778 | 0.8148 | 0.8705 | ✅ `external-aristoberto-real` |
 | 5 — ModernBERT, aristoBERTo-shaped history | 0.7944 | 0.8865 | 0.8259 | 0.8727 | ✅ `external-aristoberto-real` |
+| 6 — bowphs/GreBerta continuation | 0.8426 | 0.8829 | 0.8130 | 0.8676 | ✅ `external-aristoberto-real` |
+
+Model 6 beats every other model on harmonia (0.8426) but is only middling on
+kosmos (0.8829, behind model 2's 0.8982, model 1's 0.8916, and model 5's
+0.8865) -- a mixed result, not a clean win, and still subject to the same
+small-n (27/31) caveat as every other row here.
 
 Model 5 vs. model 4 (now both on the corrected baseline): a small win on
 both words (harmonia 0.794 vs 0.787, kosmos 0.887 vs 0.878) -- directionally
