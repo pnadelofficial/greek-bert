@@ -5,6 +5,7 @@ description = "Ancient Greek BERT: MLM pretraining, WSD, and SBERT (root project
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "accelerate>=1.1.0",
     "beautifulsoup4>=4.15.0",
     "cupy-cuda12x[ctk]>=14.2.0",
     "datasets>=5.0.1",
