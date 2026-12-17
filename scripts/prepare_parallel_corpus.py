@@ -3,7 +3,8 @@
 sentence-transformer work, from the two released datasets behind the two
 external "gold standard" baselines (SPhilBERTa and kevinkrahn/shlm-grc-en):
 
-  1. bowphs/latin-greek-english-parallel (HF) -- the parallel data
+  1. 
+  /latin-greek-english-parallel (HF) -- the parallel data
      SPhilBERTa (Riemenschneider & Frank 2023) was trained on. Filtered here
      to source_language == "greek" AND source == "perseus" (drops the Latin
      rows and the Bible/OPUS/Rosenthal rows, per the plan to compare against

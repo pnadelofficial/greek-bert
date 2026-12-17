@@ -1,4 +1,3 @@
-<<<<<<< Updated upstream
 # greek-bert
 
 This repository contains code written for Beyond Translation: Opening up the Human Record, a Schmidt Sciences Humanities and AI Virtual Institute (HAVI) grant. This project seeks to develop a cutting-edge Ancient Greek Bi-directional Encoder Representations from Transformers (BERT) model, as well as a set of associated downstream tools or models built from it. 
@@ -10,10 +9,6 @@ This repository is dynamic and growing. It is composed of several sections enume
 * *wsd*: contains code for training and evaluating a word sense disambiguator, as a way to quickly evaulate BERT models on a complex downstream task. A completed model has not yet been pushed to HuggingFace but is available upon request.
 * *spacy_code* contains code for training and evaluating a `spaCy` syntactic parser for Ancient Greek. This model attains the best UAS and LAS scores for any Ancient Greek syntactic parser. Evaluation metrics and a complete model can be found here: https://huggingface.co/pnadel/ancient-greek-parser.
 * *sbert* contains code for training and evaluating a `SentenceTranformer` SBERT model. This is not yet complete.
-
-
-=======
-# GreekBERT
 
 Pretraining and evaluation of an Ancient Greek BERT model, built on
 [nlpaueb/bert-base-greek-uncased-v1](https://huggingface.co/nlpaueb/bert-base-greek-uncased-v1).
@@ -50,7 +45,8 @@ tensorboard --logdir=runs/myrun/tensorboard
 Other jobs:
 
 ```bash
-RUN_NAME=sbert-v1                    sbatch slurm/sbert.sh    # contrastive SBERT
+RUN_NAME=sbert-prep STAGE=precompute sbatch slurm/sbert.sh    # SBERT teacher embeddings (once)
+RUN_NAME=sbert-x BASE=<hf-id> LOSS=mse sbatch slurm/sbert.sh   # SBERT train (mse|mnrl)
 RUN_NAME=spacy-v1                    sbatch slurm/spacy.sh    # spaCy alone
 RUN_NAME=spacy-v1 SPACY_CONFIG=configs/gpu_default_freq_lemma.cfg sbatch slurm/spacy.sh
 ```
@@ -63,7 +59,7 @@ RUN_NAME=spacy-v1 SPACY_CONFIG=configs/gpu_default_freq_lemma.cfg sbatch slurm/s
 | `slurm/pretrain.sh` | MLM pretraining | `scripts/train.sh` |
 | `slurm/posttrain.sh` | convert → WSD → spaCy, selectable via `STAGES` | `scripts/train_and_eval_{both,spacy,wsd}.sh` |
 | `slurm/spacy.sh` | spaCy train + eval alone | `spacy_code/{train_from_hf,train_lemma_from_hf}.sh`, `spacy_code/scripts/train.sh` |
-| `slurm/sbert.sh` | SBERT contrastive training | `scripts/train_sbert_contrastive.sh`, `sbert/train-contrastive.sh` |
+| `slurm/sbert.sh` | SBERT teacher precompute + training (distillation / frozen-target contrastive) | `scripts/train_sbert_contrastive.sh`, `sbert/train-contrastive.sh` |
 
 ### Environment variables
 
@@ -118,7 +114,7 @@ greek-bert/
 ├── scripts/                 # train.py, convert_to_hf.py, utils.py, paths.py
 ├── tokenizers/              # modernbert-greek-tokenizer
 ├── wsd/                     # word sense disambiguation (glaux)
-├── sbert/                   # contrastive sentence embeddings
+├── sbert/                   # Greek sentence encoder vs. frozen English teacher
 ├── spacy_code/              # spaCy parser/morph/lemmatizer  (separate uv project)
 ├── lemma-pos/               # lemma+POS tagger (treebank-trained)
 ├── notebooks/               # exploratory only
@@ -198,4 +194,3 @@ Pulled into `models/` for comparison (gitignored):
 - `models/external-shlm-grc-en` — `kevinkrahn/shlm-grc-en` (bilingual GRC↔EN sentence encoder)
 - `models/greekbert-jan20` — Jan-20 export (base for the SBERT run)
 - `models/greekbert-2025-09-18` — Sep-18 export (was `hf_format918`)
->>>>>>> Stashed changes

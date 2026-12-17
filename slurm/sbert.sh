@@ -1,20 +1,33 @@
 #!/usr/bin/env bash
 # =============================================================================
-# SBERT contrastive training (Greek->English, Krahn et al.).
-# Replaces BOTH of:
-#   scripts/train_sbert_contrastive.sh  (h100:1 on tuftsai, `python ../sbert/...`)
-#   sbert/train-contrastive.sh          (l40s:4, `python contrastive.py`)
+# Greek sentence encoder (SBERT) against a frozen English teacher.
+# See sbert/train.py for the two arms (mse = distillation, mnrl = frozen-target
+# contrastive).
 #
-# The old scripts/train_sbert_contrastive.sh reached into a sibling directory
-# (`python ../sbert/contrastive.py`) — that cross-directory coupling is what let
-# the `cd ../spacy` bug survive unnoticed. Each job now cds explicitly.
+# 1. Once per teacher: precompute teacher embeddings + the dev split
+#      RUN_NAME=sbert-prep STAGE=precompute sbatch slurm/sbert.sh
+#      RUN_NAME=sbert-prep STAGE=precompute TEACHER=<hf-id> sbatch slurm/sbert.sh
 #
-#   RUN_NAME=sbert-v1 sbatch slurm/sbert.sh              # l40s:4
-#   RUN_NAME=sbert-v1 PROFILE=h100x1 sbatch slurm/sbert.sh
+# 2. One job per (base, loss) cell of the grid:
+#      for b in pnadel/palimpsestBERT pnadel/palimpsest-modernbert pnadel/palimpsest-greberta-continuation; do
+#        for l in mse mnrl; do
+#          RUN_NAME=sbert-$(basename $b)-$l BASE=$b LOSS=$l sbatch slurm/sbert.sh
+#        done
+#      done
+#    Extra train.py flags go in SBERT_ARGS, e.g. SBERT_ARGS="--false-neg-threshold 0.95".
 #
+# 3. Score the external baselines (SPhilBERTa, shlm-grc-en) on the same eval set:
+#      RUN_NAME=sbert-baselines STAGE=baselines sbatch slurm/sbert.sh
+#
+# Single GPU on purpose: the MNRL arm's in-batch negatives are per-process.
 # Submit from the project root so logs land in logs/.
 # =============================================================================
 #SBATCH -J GreekSBERT
+#SBATCH -p gpu
+#SBATCH --gres=gpu:h200:1
+#SBATCH -n 16
+#SBATCH --mem=64g
+#SBATCH --time=02-00:00:00
 #SBATCH --output=logs/GreekSBERT.%j.%N.out
 #SBATCH --error=logs/GreekSBERT.%j.%N.err
 #SBATCH --mail-type=ALL
@@ -22,24 +35,45 @@
 
 set -euo pipefail
 
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/env.sh"
+source "slurm/env.sh"
 
-# Base model for the sentence encoder. This is the Jan-20 export that SBERT was
-# originally trained from — NOT models/current, which now points at hf_format918.
-export BASE_MODEL="${BASE_MODEL:-$MODELS_DIR/greekbert-jan20}"
-export SBERT_OUTPUT="${SBERT_OUTPUT:-$RUN_DIR/sbert}"
+STAGE="${STAGE:-train}"
+TEACHER="${TEACHER:-sentence-transformers/all-mpnet-base-v2}"
 
-# Reports the REAL node identity: SLURM_JOB_ID can be inherited by a shell that
-# never ran under sbatch, so printing it alone was misleading.
-echo "Host     : $(hostname) (SLURMD_NODENAME=${SLURMD_NODENAME:-n/a})"
-echo "Job      : ${SLURM_JOB_ID:-<not under SLURM; running interactively>}"
-echo "Profile   : $PROFILE ($SBATCH_PARTITION / $SBATCH_GRES)"
-echo "Run name  : $RUN_NAME"
-echo "Base model: $BASE_MODEL"
-echo "Output    : $SBERT_OUTPUT"
+echo "Host    : $(hostname) (SLURMD_NODENAME=${SLURMD_NODENAME:-n/a})"
+echo "Job     : ${SLURM_JOB_ID:-<not under SLURM; running interactively>}"
+echo "Run name: $RUN_NAME"
+echo "Stage   : $STAGE"
+echo "Teacher : $TEACHER"
 
-load_env wsd   # SBERT used the general_purpose_textgen env under conda
+load_env wsd   # root uv project (sentence-transformers is a root dependency)
 
-stage "SBERT contrastive training"
-py_run wsd "$PROJECT_ROOT/sbert" python contrastive.py
-stage_done "SBERT -> $SBERT_OUTPUT"
+case "$STAGE" in
+  precompute)
+    stage "SBERT teacher precompute ($TEACHER)"
+    py_run wsd "$PROJECT_ROOT" python sbert/precompute_teacher.py --teacher "$TEACHER"
+    stage_done "teacher embeddings"
+    ;;
+  train)
+    : "${BASE:?BASE must be set (HF id of the Greek base model)}" "${LOSS:?LOSS must be mse or mnrl}"
+    echo "Base    : $BASE"
+    echo "Loss    : $LOSS"
+    stage "SBERT train ($BASE, $LOSS)"
+    # shellcheck disable=SC2086  # SBERT_ARGS is intentionally word-split
+    py_run wsd "$PROJECT_ROOT" python sbert/train.py --base "$BASE" --loss "$LOSS" --teacher "$TEACHER" ${SBERT_ARGS:-}
+    stage_done "SBERT -> $RUN_DIR/sbert"
+    ;;
+  baselines)
+    stage "SBERT baselines: SPhilBERTa"
+    py_run wsd "$PROJECT_ROOT" python sbert/evaluate_baselines.py --models sphilberta --teacher "$TEACHER"
+    stage_done "SPhilBERTa"
+    # shlm-grc-en's custom code was written for transformers 4.x, so it runs in a throwaway
+    # env pinned to the version it was saved with, not in the root project (transformers 5).
+    stage "SBERT baselines: shlm-grc-en (transformers==4.46.1)"
+    (cd "$PROJECT_ROOT" && uv run --isolated --no-project -p 3.13 \
+        --with "transformers==4.46.1" --with torch --with datasets --with scipy \
+        python sbert/evaluate_baselines.py --models shlm-grc-en --teacher "$TEACHER")
+    stage_done "shlm-grc-en"
+    ;;
+  *) echo "STAGE must be precompute, train or baselines, got '$STAGE'" >&2; exit 1 ;;
+esac
