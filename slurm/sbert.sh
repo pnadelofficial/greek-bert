@@ -17,7 +17,7 @@
 #        done
 #      done
 #    Extra train.py flags go in SBERT_ARGS, e.g. SBERT_ARGS="--false-neg-threshold 0.95"
-#    or SBERT_ARGS="--extra-negatives 65536".
+#    or SBERT_ARGS="--extra-negatives 65536" or SBERT_ARGS="--scale 10 --distill-weight 1".
 #
 # 3. Score the external baselines (SPhilBERTa, shlm-grc-en) on the same eval set:
 #      RUN_NAME=sbert-baselines STAGE=baselines sbatch slurm/sbert.sh

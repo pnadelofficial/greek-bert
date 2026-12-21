@@ -58,6 +58,18 @@ def test_extra_negatives():
     assert noise([{"x": x}], t) > FrozenTargetMNRL(Passthrough())([{"x": x}], t)
 
 
+def test_distill_weight():
+    torch.manual_seed(0)
+    t = F.normalize(torch.randn(8, 16), dim=-1)
+    base, distill = FrozenTargetMNRL(Passthrough()), FrozenTargetMNRL(Passthrough(), distill_weight=5.0)
+    # Aligned (at any norm): cos = 1, so the term adds nothing.
+    assert torch.allclose(distill([{"x": 3 * t}], t), base([{"x": 3 * t}], t), atol=1e-5)
+    # Off-target: the term adds weight * mean(1 - cos).
+    x = t + 0.5 * torch.randn(8, 16)
+    expected = 5.0 * (1 - F.cosine_similarity(x, t)).mean()
+    assert torch.allclose(distill([{"x": x}], t) - base([{"x": x}], t), expected, atol=1e-5)
+
+
 def test_krahn_retrieval_scores():
     from evaluate_krahn import retrieval_scores
     d = F.normalize(torch.randn(50, 16), dim=-1)
@@ -74,5 +86,6 @@ if __name__ == "__main__":
     test_retrieval_metrics()
     test_frozen_target_mnrl()
     test_extra_negatives()
+    test_distill_weight()
     test_krahn_retrieval_scores()
     print("ok")

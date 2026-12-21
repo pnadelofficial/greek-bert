@@ -64,12 +64,16 @@ class FrozenTargetMNRL(nn.Module):
     With `bank` and `extra_negatives` > 0, each step also samples that many frozen teacher
     vectors from `bank` as extra Greek->English negatives. They need no forward pass, so
     they cost one matrix multiply. English->Greek stays in-batch (Greek needs the student).
+
+    `distill_weight` > 0 adds that weight times mean(1 - cos(student, teacher)): it pulls each
+    Greek vector onto its teacher vector, not just above its batch-mates. Unlike MSE it acts on
+    unit vectors, so it cannot be lowered by shrinking norms toward the mean teacher vector.
     """
 
     def __init__(self, model: SentenceTransformer, scale: float = 20.0, false_neg_threshold: float | None = None,
-                 bank: torch.Tensor | None = None, extra_negatives: int = 0):
+                 bank: torch.Tensor | None = None, extra_negatives: int = 0, distill_weight: float = 0.0):
         super().__init__()
-        self.model, self.scale, self.thr = model, scale, false_neg_threshold
+        self.model, self.scale, self.thr, self.distill = model, scale, false_neg_threshold, distill_weight
         # Kept fp32: the duplicate mask below compares cosines against 0.999, finer than bf16 resolves.
         self.bank = None if bank is None else F.normalize(bank.float(), dim=-1)
         self.k = extra_negatives if bank is not None else 0
@@ -92,7 +96,10 @@ class FrozenTargetMNRL(nn.Module):
             # The sample can contain a row's own target or a near-duplicate of it: never a negative.
             dup = F.normalize(labels.detach().float(), dim=-1) @ b.T > (self.thr if self.thr is not None else 0.999)
             scores = torch.cat([scores, extra.masked_fill(dup, float("-inf"))], dim=1)
-        return (F.cross_entropy(scores, target) + en2grc) / 2
+        loss = (F.cross_entropy(scores, target) + en2grc) / 2
+        if self.distill:
+            loss = loss + self.distill * (1 - (g * t).sum(-1)).mean()
+        return loss
 
 
 class TeacherRetrievalEvaluator(SentenceEvaluator):
@@ -138,6 +145,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--extra-negatives", type=int, default=0,
                    help="MNRL only: frozen teacher vectors sampled from train per step as extra "
                         "Greek->English negatives (e.g. 65536). 0 = in-batch only.")
+    p.add_argument("--distill-weight", type=float, default=0.0,
+                   help="MNRL only: add this weight times mean(1 - cos(student, teacher)). 0 = off.")
     p.add_argument("--truncate-dim", type=int, default=None,
                    help="Selects data precomputed with this --truncate-dim (see precompute_teacher.py).")
     p.add_argument("--eval-steps", type=int, default=500)
@@ -150,8 +159,8 @@ def main(argv=None) -> dict[str, float]:
     args = parse_args(argv)
     from datasets import load_from_disk
 
-    if args.extra_negatives and args.loss != "mnrl":
-        sys.exit("--extra-negatives only applies to --loss mnrl")
+    if (args.extra_negatives or args.distill_weight) and args.loss != "mnrl":
+        sys.exit("--extra-negatives and --distill-weight only apply to --loss mnrl")
     data_path = Path(args.data) if args.data else teacher_data_path(args.teacher, args.truncate_dim)
     if not data_path.exists():
         trunc = f" --truncate-dim {args.truncate_dim}" if args.truncate_dim else ""
@@ -177,7 +186,8 @@ def main(argv=None) -> dict[str, float]:
         bank = train.with_format("torch")[:]["label"]  # a slice returns one stacked tensor
         assert bank.ndim == 2, f"expected an (N, dim) label tensor, got {tuple(bank.shape)}"
     loss = MSELoss(model) if args.loss == "mse" else FrozenTargetMNRL(
-        model, args.scale, args.false_neg_threshold, bank=bank, extra_negatives=args.extra_negatives)
+        model, args.scale, args.false_neg_threshold, bank=bank, extra_negatives=args.extra_negatives,
+        distill_weight=args.distill_weight)
     dev_eval = TeacherRetrievalEvaluator(dsd["dev"]["non_english"], dsd["dev"]["label"], "dev", args.batch_size)
 
     use_bf16 = torch.cuda.is_available() and torch.cuda.is_bf16_supported()
