@@ -252,13 +252,22 @@ def main(argv=None) -> dict:
         print(label, {k: round(v, 2) if isinstance(v, float) else v for k, v in m.items()})
         del greek_enc
 
+    # Per-pair similarities accumulate in one file per run, so models scored by separate invocations
+    # (shlm-grc-en runs in its own env) still enter the paired comparison. The resamples come from a
+    # fixed seed, so they are identical across invocations.
+    sims_file = run_dir() / "krahn_sts_grc_sims.json"
+    stored = json.loads(sims_file.read_text()) if sims_file.exists() else {}
+    if stored and (stored.get("gold") != gold.tolist() or stored.get("seed") != args.seed):
+        stored = {}  # different data or resamples: start over rather than compare incomparable runs
+    stored.update({"gold": gold.tolist(), "seed": args.seed, **{k: v[0].tolist() for k, v in sts_sims.items()}})
+    sims_file.write_text(json.dumps(stored))
+    all_boots = {k: np.array([spearman(np.asarray(v)[b], gold[b]) for b in boot])
+                 for k, v in stored.items() if k not in ("gold", "seed")}
     # Paired comparison on the same resamples: how often A's GRC-GRC Spearman beats B's.
-    labels = list(sts_sims)
-    out["sts_grc_grc_p_a_beats_b"] = {f"{a} > {b}": float(np.mean(sts_sims[a][1] > sts_sims[b][1]))
+    labels = list(all_boots)
+    out["sts_grc_grc_p_a_beats_b"] = {f"{a} > {b}": float(np.mean(all_boots[a] > all_boots[b]))
                                       for i, a in enumerate(labels) for b in labels[i + 1:]}
     out["models"] = results
-    (run_dir() / "krahn_sts_grc_sims.json").write_text(json.dumps(
-        {"gold": gold.tolist(), **{k: v[0].tolist() for k, v in sts_sims.items()}}))
     write_metrics(out, stage=stage)
     for k, v in out["sts_grc_grc_p_a_beats_b"].items():
         print(f"P({k}) = {v:.2f}")
