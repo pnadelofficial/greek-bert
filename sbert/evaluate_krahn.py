@@ -54,7 +54,7 @@ from precompute_teacher import DEFAULT_SOURCE  # noqa: E402
 from runs import record_result, record_run_provenance, run_dir, write_metrics  # noqa: E402
 
 KRAHN_DIR = REPO_ROOT / "data" / "krahn_raw"
-CITATION = re.compile(r"tlg\d{4}\.tlg\d{3}\s*$")
+CITATION = re.compile(r"tlg\d{4}\.tlg\d{3}[a-z]?\s*$")  # some works carry a suffix, e.g. tlg0007.tlg084a
 
 
 def _lines(path: Path) -> list[str]:
