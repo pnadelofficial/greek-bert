@@ -7,6 +7,8 @@
 # 1. Once per teacher: precompute teacher embeddings + the dev split
 #      RUN_NAME=sbert-prep STAGE=precompute sbatch slurm/sbert.sh
 #      RUN_NAME=sbert-prep STAGE=precompute TEACHER=<hf-id> sbatch slurm/sbert.sh
+#    Matryoshka teachers can be cut to fewer dims; pass the same TRUNCATE_DIM to training:
+#      RUN_NAME=sbert-prep STAGE=precompute TEACHER=Qwen/Qwen3-Embedding-8B TRUNCATE_DIM=1024 sbatch slurm/sbert.sh
 #
 # 2. One job per (base, loss) cell of the grid:
 #      for b in pnadel/palimpsestBERT pnadel/palimpsest-modernbert pnadel/palimpsest-greberta-continuation; do
@@ -14,7 +16,8 @@
 #          RUN_NAME=sbert-$(basename $b)-$l BASE=$b LOSS=$l sbatch slurm/sbert.sh
 #        done
 #      done
-#    Extra train.py flags go in SBERT_ARGS, e.g. SBERT_ARGS="--false-neg-threshold 0.95".
+#    Extra train.py flags go in SBERT_ARGS, e.g. SBERT_ARGS="--false-neg-threshold 0.95"
+#    or SBERT_ARGS="--extra-negatives 65536".
 #
 # 3. Score the external baselines (SPhilBERTa, shlm-grc-en) on the same eval set:
 #      RUN_NAME=sbert-baselines STAGE=baselines sbatch slurm/sbert.sh
@@ -39,19 +42,21 @@ source "slurm/env.sh"
 
 STAGE="${STAGE:-train}"
 TEACHER="${TEACHER:-sentence-transformers/all-mpnet-base-v2}"
+TRUNC_ARGS="${TRUNCATE_DIM:+--truncate-dim $TRUNCATE_DIM}"  # word-split on use, like SBERT_ARGS
 
 echo "Host    : $(hostname) (SLURMD_NODENAME=${SLURMD_NODENAME:-n/a})"
 echo "Job     : ${SLURM_JOB_ID:-<not under SLURM; running interactively>}"
 echo "Run name: $RUN_NAME"
 echo "Stage   : $STAGE"
-echo "Teacher : $TEACHER"
+echo "Teacher : $TEACHER${TRUNCATE_DIM:+ (truncated to $TRUNCATE_DIM)}"
 
 load_env wsd   # root uv project (sentence-transformers is a root dependency)
 
 case "$STAGE" in
   precompute)
     stage "SBERT teacher precompute ($TEACHER)"
-    py_run wsd "$PROJECT_ROOT" python sbert/precompute_teacher.py --teacher "$TEACHER"
+    # shellcheck disable=SC2086
+    py_run wsd "$PROJECT_ROOT" python sbert/precompute_teacher.py --teacher "$TEACHER" $TRUNC_ARGS
     stage_done "teacher embeddings"
     ;;
   train)
@@ -59,8 +64,8 @@ case "$STAGE" in
     echo "Base    : $BASE"
     echo "Loss    : $LOSS"
     stage "SBERT train ($BASE, $LOSS)"
-    # shellcheck disable=SC2086  # SBERT_ARGS is intentionally word-split
-    py_run wsd "$PROJECT_ROOT" python sbert/train.py --base "$BASE" --loss "$LOSS" --teacher "$TEACHER" ${SBERT_ARGS:-}
+    # shellcheck disable=SC2086  # TRUNC_ARGS and SBERT_ARGS are intentionally word-split
+    py_run wsd "$PROJECT_ROOT" python sbert/train.py --base "$BASE" --loss "$LOSS" --teacher "$TEACHER" $TRUNC_ARGS ${SBERT_ARGS:-}
     stage_done "SBERT -> $RUN_DIR/sbert"
     ;;
   baselines)

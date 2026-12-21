@@ -28,6 +28,7 @@ Usage from a stage:
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import platform
@@ -177,39 +178,42 @@ def record_result(
     table_path = table_path or RESULTS_TABLE
     table_path.parent.mkdir(parents=True, exist_ok=True)
 
-    key = (directory.name, stage, model, metric, split, str(seed))
-    rows: dict[tuple, list[str]] = {}
-    order: list[tuple] = []
-    if table_path.is_file():
-        for line in table_path.read_text().splitlines():
-            if not line.startswith("|") or line.startswith("|---") or line.startswith("| run "):
-                continue
-            cells = [c.strip() for c in line.strip().strip("|").split("|")]
-            if len(cells) < 10:
-                continue
-            row_key = (cells[0], cells[1], cells[2], cells[3], cells[5], cells[6])
-            rows[row_key] = cells
-            order.append(row_key)
+    # Concurrent jobs finishing together used to clobber each other's rows: lock the read-modify-write.
+    with open(table_path.with_suffix(".lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        key = (directory.name, stage, model, metric, split, str(seed))
+        rows: dict[tuple, list[str]] = {}
+        order: list[tuple] = []
+        if table_path.is_file():
+            for line in table_path.read_text().splitlines():
+                if not line.startswith("|") or line.startswith("|---") or line.startswith("| run "):
+                    continue
+                cells = [c.strip() for c in line.strip().strip("|").split("|")]
+                if len(cells) < 10:
+                    continue
+                row_key = (cells[0], cells[1], cells[2], cells[3], cells[5], cells[6])
+                rows[row_key] = cells
+                order.append(row_key)
 
-    cells = [
-        directory.name,
-        stage,
-        model,
-        metric,
-        f"{value:.6g}" if isinstance(value, float) else str(value),
-        split,
-        str(seed),
-        config_hash,
-        git_sha(),
-        time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-    ]
-    if key not in rows:
-        order.append(key)
-    rows[key] = cells
+        cells = [
+            directory.name,
+            stage,
+            model,
+            metric,
+            f"{value:.6g}" if isinstance(value, float) else str(value),
+            split,
+            str(seed),
+            config_hash,
+            git_sha(),
+            time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        ]
+        if key not in rows:
+            order.append(key)
+        rows[key] = cells
 
-    lines = ["# Results table", "", "Auto-maintained by `scripts/runs.py::record_result`.",
-             "One row per (run, stage, model, metric, split, seed). Re-running a stage updates its row.", ""]
-    lines.append(_TABLE_HEADER.rstrip("\n"))
-    for row_key in order:
-        lines.append("| " + " | ".join(rows[row_key]) + " |")
-    table_path.write_text("\n".join(lines) + "\n")
+        lines = ["# Results table", "", "Auto-maintained by `scripts/runs.py::record_result`.",
+                 "One row per (run, stage, model, metric, split, seed). Re-running a stage updates its row.", ""]
+        lines.append(_TABLE_HEADER.rstrip("\n"))
+        for row_key in order:
+            lines.append("| " + " | ".join(rows[row_key]) + " |")
+        table_path.write_text("\n".join(lines) + "\n")

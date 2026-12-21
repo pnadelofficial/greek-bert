@@ -42,7 +42,24 @@ def test_frozen_target_mnrl():
     assert torch.isfinite(masked) and masked < unmasked
 
 
+def test_extra_negatives():
+    torch.manual_seed(0)
+    t = F.normalize(torch.randn(8, 16), dim=-1)
+    # A bank made only of the batch's own targets: each row's copies of its target must be masked,
+    # or an aligned student would be penalized for matching its own target (~log(#copies) loss).
+    bank = t.repeat(100, 1)
+    loss = FrozenTargetMNRL(Passthrough(), bank=bank, extra_negatives=512)
+    aligned = loss([{"x": t.clone()}], t)
+    assert torch.isfinite(aligned) and aligned < 0.5, aligned
+    assert aligned < loss([{"x": torch.randn(8, 16)}], t)
+    # Random negatives make the task harder than in-batch alone.
+    noise = FrozenTargetMNRL(Passthrough(), bank=torch.randn(5000, 16), extra_negatives=2048)
+    x = t + 0.5 * torch.randn(8, 16)
+    assert noise([{"x": x}], t) > FrozenTargetMNRL(Passthrough())([{"x": x}], t)
+
+
 if __name__ == "__main__":
     test_retrieval_metrics()
     test_frozen_target_mnrl()
+    test_extra_negatives()
     print("ok")

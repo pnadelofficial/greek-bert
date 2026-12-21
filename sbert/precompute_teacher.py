@@ -20,6 +20,11 @@ depends on the candidate-pool size and the two should be on the same scale.
 Usage (from the project root):
   python sbert/precompute_teacher.py                                   # all-mpnet-base-v2
   python sbert/precompute_teacher.py --teacher <hf-id-of-other-teacher>
+  python sbert/precompute_teacher.py --teacher Qwen/Qwen3-Embedding-8B --truncate-dim 1024
+
+The teacher loads in the dtype its checkpoint is stored in (bf16 for Qwen3-Embedding,
+fp32 for the BERT-sized teachers). English is encoded with no prompt: models with
+query/document prompts (Qwen3-Embedding, Yuan) treat it as a document.
 """
 
 from __future__ import annotations
@@ -36,9 +41,10 @@ DEFAULT_TEACHER = "sentence-transformers/all-mpnet-base-v2"
 DEFAULT_SOURCE = REPO_ROOT / "data" / "grc_en_parallel_pairs"
 
 
-def teacher_data_path(teacher: str) -> Path:
+def teacher_data_path(teacher: str, truncate_dim: int | None = None) -> Path:
     """Where the labelled data for `teacher` lives. Shared with train.py."""
-    return REPO_ROOT / "data" / f"grc_en_parallel_pairs__{teacher.rstrip('/').split('/')[-1]}"
+    suffix = f"-d{truncate_dim}" if truncate_dim else ""
+    return REPO_ROOT / "data" / f"grc_en_parallel_pairs__{teacher.rstrip('/').split('/')[-1]}{suffix}"
 
 
 def parse_args() -> argparse.Namespace:
@@ -49,32 +55,41 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--dev-size", type=int, default=5000)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--batch-size", type=int, default=256)
+    p.add_argument("--truncate-dim", type=int, default=None,
+                   help="Keep the first N dimensions, then renormalize. Only for Matryoshka-trained "
+                        "teachers (Qwen3-Embedding, Yuan); the output path gets a -d<N> suffix.")
     return p.parse_args()
 
 
 def main() -> None:
     args = parse_args()
+    import numpy as np
     from datasets import DatasetDict, load_from_disk
     from sentence_transformers import SentenceTransformer
 
-    out = Path(args.out) if args.out else teacher_data_path(args.teacher)
+    out = Path(args.out) if args.out else teacher_data_path(args.teacher, args.truncate_dim)
     src = load_from_disk(args.source)
     split = src["train"].train_test_split(test_size=args.dev_size, seed=args.seed)
     dsd = DatasetDict({"train": split["train"], "dev": split["test"], "eval": src["eval"]})
 
-    teacher = SentenceTransformer(hf_model(args.teacher))
-    print(f"Teacher {args.teacher}: dim {teacher.get_embedding_dimension()}")
+    teacher = SentenceTransformer(hf_model(args.teacher), model_kwargs={"dtype": "auto"})
+    full_dim = teacher.get_embedding_dimension()
+    if args.truncate_dim and args.truncate_dim >= full_dim:
+        sys.exit(f"--truncate-dim {args.truncate_dim} must be below the teacher's dim {full_dim}")
+    dim = args.truncate_dim or full_dim
+    print(f"Teacher {args.teacher}: dim {full_dim}" + (f", truncated to {dim}" if args.truncate_dim else ""))
 
     def embed(batch):
+        emb = teacher.encode(batch["english"], batch_size=args.batch_size, convert_to_numpy=True).astype(np.float32)
+        emb = emb[:, :dim]  # Matryoshka prefix (a no-op without --truncate-dim)
         # Normalized so MSE on these targets is 2 - 2*cos, i.e. no capacity spent matching vector length.
-        return {"label": teacher.encode(batch["english"], batch_size=args.batch_size,
-                                        normalize_embeddings=True, convert_to_numpy=True)}
+        return {"label": emb / np.linalg.norm(emb, axis=1, keepdims=True)}
 
     dsd = dsd.map(embed, batched=True, batch_size=10_000, desc="teacher-encode")
     dsd.save_to_disk(str(out))
     (out / "teacher.json").write_text(json.dumps({
         "teacher": args.teacher, "source": str(args.source), "dev_size": args.dev_size,
-        "seed": args.seed, "dim": teacher.get_embedding_dimension(),
+        "seed": args.seed, "dim": dim, "truncate_dim": args.truncate_dim,
         "rows": {k: len(v) for k, v in dsd.items()},
     }, indent=2))
     print(f"Saved -> {out}: " + ", ".join(f"{k} {len(v)}" for k, v in dsd.items()))

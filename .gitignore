@@ -282,3 +282,7 @@ notebooks/checkpoints/
 .vscode/
 
 logs_from_cluster/
+# record_result lock file
+results/table.lock
+
+papers
