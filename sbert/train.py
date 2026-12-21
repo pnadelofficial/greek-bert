@@ -205,6 +205,8 @@ def main(argv=None) -> dict[str, float]:
     trainer = SentenceTransformerTrainer(model=model, args=targs, train_dataset=train, loss=loss, evaluator=dev_eval)
     trainer.train()
     model.save(str(output / "final"))
+    # The English side of every later eval must use this teacher; bge and mpnet are both 768-d, so a mix-up is silent.
+    (output / "final" / "teacher.json").write_text(json.dumps(meta, indent=2))
 
     test = TeacherRetrievalEvaluator(dsd["eval"]["non_english"], dsd["eval"]["label"], "krahn_eval", args.batch_size)
     results = test(model)

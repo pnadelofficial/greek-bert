@@ -58,8 +58,21 @@ def test_extra_negatives():
     assert noise([{"x": x}], t) > FrozenTargetMNRL(Passthrough())([{"x": x}], t)
 
 
+def test_krahn_retrieval_scores():
+    from evaluate_krahn import retrieval_scores
+    d = F.normalize(torch.randn(50, 16), dim=-1)
+    perfect = retrieval_scores(d[:4].clone(), d, [{0}, {1}, {2}, {3}])
+    assert perfect == {"sr_recall10": 100.0, "sr_map20": 100.0, "sr_mrr20": 100.0}, perfect
+    # Two relevant passages, only one retrievable at rank 1: recall@10 = 50, AP@20 = (1/1) / 2 = 50.
+    q = d[:1].clone()
+    far = F.normalize(-d[0:1], dim=-1)  # the least similar possible vector: never in the top 20
+    half = retrieval_scores(q, torch.cat([d, far]), [{0, 50}])
+    assert abs(half["sr_recall10"] - 50) < 1e-9 and abs(half["sr_map20"] - 50) < 1e-9, half
+
+
 if __name__ == "__main__":
     test_retrieval_metrics()
     test_frozen_target_mnrl()
     test_extra_negatives()
+    test_krahn_retrieval_scores()
     print("ok")

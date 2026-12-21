@@ -78,7 +78,7 @@ def main() -> None:
     teacher = SentenceTransformer(hf_model(args.teacher), model_kwargs={"dtype": "auto"})
     teacher.max_seq_length = min(teacher.max_seq_length or args.max_seq_length, args.max_seq_length)
     english = [t for name in ("train", "dev", "eval") for t in dsd[name]["english"]]
-    lengths = [len(ids) for ids in teacher.tokenizer(english)["input_ids"]]
+    lengths = [len(ids) for ids in teacher.tokenizer(english, verbose=False)["input_ids"]]
     n_cut = sum(n > teacher.max_seq_length for n in lengths)
     print(f"English tokens: max {max(lengths)}; {n_cut} rows longer than {teacher.max_seq_length} get truncated")
     full_dim = teacher.get_embedding_dimension()

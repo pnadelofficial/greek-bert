@@ -53,9 +53,11 @@ BASELINES = {
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 
-def st_encoder(repo_id: str, batch_size: int):
+def st_encoder(repo_id: str, batch_size: int, max_seq_length: int | None = None):
     from sentence_transformers import SentenceTransformer
     model = SentenceTransformer(hf_model(repo_id), device=DEVICE)
+    if max_seq_length:
+        model.max_seq_length = max_seq_length
     return lambda texts: model.encode(texts, batch_size=batch_size, convert_to_tensor=True,
                                       normalize_embeddings=True, show_progress_bar=True).float()
 

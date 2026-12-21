@@ -22,6 +22,13 @@
 # 3. Score the external baselines (SPhilBERTa, shlm-grc-en) on the same eval set:
 #      RUN_NAME=sbert-baselines STAGE=baselines sbatch slurm/sbert.sh
 #
+# 4. Krahn's STS (Greek-Greek) + English->Greek semantic retrieval (sbert/evaluate_krahn.py).
+#    MODELS = comma list of trained model dirs (.../final) and/or "sphilberta"; shlm-grc-en is
+#    run separately in its pinned env unless SHLM=0:
+#      RUN_NAME=sbert-krahn STAGE=krahn MODELS=runs/sbert-palimpsestBERT-mnrl/sbert/palimpsestBERT-mnrl-all-mpnet-base-v2/final,sphilberta sbatch slurm/sbert.sh
+#    Models trained before train.py saved final/teacher.json: copy the teacher.json from their
+#    data/grc_en_parallel_pairs__<teacher> dir into final/.
+#
 # Single GPU on purpose: the MNRL arm's in-batch negatives are per-process.
 # Submit from the project root so logs land in logs/.
 # =============================================================================
@@ -80,5 +87,19 @@ case "$STAGE" in
         python sbert/evaluate_baselines.py --models shlm-grc-en --teacher "$TEACHER")
     stage_done "shlm-grc-en"
     ;;
-  *) echo "STAGE must be precompute, train or baselines, got '$STAGE'" >&2; exit 1 ;;
+  krahn)
+    : "${MODELS:?MODELS must be set: comma list of trained model dirs and/or sphilberta}"
+    stage "Krahn STS + semantic retrieval: $MODELS"
+    # shellcheck disable=SC2086
+    py_run wsd "$PROJECT_ROOT" python sbert/evaluate_krahn.py --models "$MODELS" ${SBERT_ARGS:-}
+    stage_done "Krahn eval"
+    if [[ "${SHLM:-1}" == 1 ]]; then
+      stage "Krahn STS + semantic retrieval: shlm-grc-en (transformers==4.46.1)"
+      (cd "$PROJECT_ROOT" && uv run --isolated --no-project -p 3.13 \
+          --with "transformers==4.46.1" --with torch --with datasets --with scipy \
+          python sbert/evaluate_krahn.py --models shlm-grc-en)
+      stage_done "shlm-grc-en"
+    fi
+    ;;
+  *) echo "STAGE must be precompute, train, baselines or krahn, got '$STAGE'" >&2; exit 1 ;;
 esac
