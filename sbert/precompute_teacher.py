@@ -55,6 +55,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--dev-size", type=int, default=5000)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--batch-size", type=int, default=256)
+    p.add_argument("--max-seq-length", type=int, default=512,
+                   help="Cap on English tokens per sentence. Qwen3/Yuan default to 131072, so one "
+                        "misaligned, paragraph-long row makes its whole (longest-first) batch run out of memory.")
     p.add_argument("--truncate-dim", type=int, default=None,
                    help="Keep the first N dimensions, then renormalize. Only for Matryoshka-trained "
                         "teachers (Qwen3-Embedding, Yuan); the output path gets a -d<N> suffix.")
@@ -73,6 +76,11 @@ def main() -> None:
     dsd = DatasetDict({"train": split["train"], "dev": split["test"], "eval": src["eval"]})
 
     teacher = SentenceTransformer(hf_model(args.teacher), model_kwargs={"dtype": "auto"})
+    teacher.max_seq_length = min(teacher.max_seq_length or args.max_seq_length, args.max_seq_length)
+    english = [t for name in ("train", "dev", "eval") for t in dsd[name]["english"]]
+    lengths = [len(ids) for ids in teacher.tokenizer(english)["input_ids"]]
+    n_cut = sum(n > teacher.max_seq_length for n in lengths)
+    print(f"English tokens: max {max(lengths)}; {n_cut} rows longer than {teacher.max_seq_length} get truncated")
     full_dim = teacher.get_embedding_dimension()
     if args.truncate_dim and args.truncate_dim >= full_dim:
         sys.exit(f"--truncate-dim {args.truncate_dim} must be below the teacher's dim {full_dim}")
@@ -90,6 +98,7 @@ def main() -> None:
     (out / "teacher.json").write_text(json.dumps({
         "teacher": args.teacher, "source": str(args.source), "dev_size": args.dev_size,
         "seed": args.seed, "dim": dim, "truncate_dim": args.truncate_dim,
+        "max_seq_length": teacher.max_seq_length, "rows_truncated": n_cut,
         "rows": {k: len(v) for k, v in dsd.items()},
     }, indent=2))
     print(f"Saved -> {out}: " + ", ".join(f"{k} {len(v)}" for k, v in dsd.items()))
